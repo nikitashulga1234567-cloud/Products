@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
-"""Автоматический парсер цен ВкусВилл для анализа инфляции.
+"""Сбор цен ВкусВилл в append-only CSV.
 
-Читает config.yaml, тянет цены с карточек товаров, пересчитывает цену за
-чистый 1 кг / 1 л, проверяет стоимость корзины на 1/4 МРОТ Москвы, дописывает
-строку в food_inflation.csv и пушит её в origin/main.
-
-Зависимости: requests, beautifulsoup4, pyyaml, pandas, rich (rich опционален).
+Публикацией изменений в GitHub занимается GitHub Actions, а не этот скрипт.
+Неполный сбор не записывается: это защищает историю от ложных нулевых/пустых недель.
 """
 
 from __future__ import annotations
@@ -14,7 +11,6 @@ import argparse
 import csv
 import json
 import re
-import subprocess
 import sys
 from datetime import date
 from pathlib import Path
@@ -273,10 +269,27 @@ def append_row(row: dict[str, str], names: list[str]) -> None:
 # ------------------------------------------------------------------ вычисления
 
 
+def find_base_row(history: list[dict[str, str]], names: list[str], store: str) -> dict[str, str] | None:
+    """Находит первую полную базовую корзину именно из заданного магазина.
+
+    Не использует старые строки с ценами из Росстата/сторонних сайтов как базу
+    для сравнения с ВкусВилл: разные источники нельзя смешивать без оговорок.
+    """
+    domain = str(store).lower().replace("https://", "").replace("http://", "").strip("/")
+    for row in history:
+        prices_ok = all((_to_float(row.get(price_col(name))) or 0) > 0 for name in names)
+        if not prices_ok:
+            continue
+        sources_ok = all(domain in str(row.get(source_col(name), "")).lower() for name in names)
+        if sources_ok:
+            return row
+    return None
+
+
 def compute_inflation(
     base: dict[str, str] | None, current: dict[str, float], names: list[str]
 ) -> float | None:
-    """Среднее изменение цен корзины, % к первой строке CSV (базе)."""
+    """Среднее изменение цен корзины, % к первой полной корзине того же источника."""
     if not base:
         return None
     deltas = []
@@ -338,49 +351,6 @@ def show_report(results: list[dict], total: float, inflation: float | None, cfg:
         out(f"[{color}]Инфляция к базе: {inflation:+.2f}%[/{color}]")
 
 
-# ------------------------------------------------------------------------ git
-
-
-def git(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["git", *args],
-        cwd=BASE_DIR,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-
-
-def git_sync(message: str = "Auto-update inflation data") -> bool:
-    out("[dim]Git: добавление и коммит…[/dim]")
-    # «git add .» забирает весь проект (скрипт, config.yaml, requirements.txt,
-    # AGENTS.md, CSV). .venv/ и __pycache__/ отсекает .gitignore.
-    add = git("add", ".")
-    if add.returncode != 0:
-        out(f"[red]git add не удался:[/red] {add.stderr.strip()}")
-        return False
-
-    status = git("status", "--porcelain")
-    if status.returncode == 0 and not status.stdout.strip():
-        out("[dim]Изменений нет — коммит и push пропущены.[/dim]")
-        return True
-
-    commit = git("commit", "-m", message)
-    if commit.returncode != 0:
-        out(f"[red]git commit не удался:[/red] {commit.stderr.strip()}")
-        return False
-
-    out("[green]Коммит создан.[/green]")
-    push = git("push", "origin", "main")
-    if push.returncode != 0:
-        out(f"[red]git push не удался:[/red] {push.stderr.strip()}")
-        return False
-
-    out("[bold green]Запушено в origin/main.[/bold green]")
-    return True
-
-
 # ------------------------------------------------------------------------ main
 
 
@@ -388,7 +358,11 @@ def main() -> int:
     configure_stdio()
     parser = argparse.ArgumentParser(description="Парсер цен ВкусВилл для анализа инфляции")
     parser.add_argument("--config", default=CONFIG_NAME, help="путь к config.yaml")
-    parser.add_argument("--no-git", action="store_true", help="не коммитить и не пушить")
+    parser.add_argument("--allow-partial", action="store_true",
+                        help="разрешить запись неполной корзины (не рекомендуется)")
+    parser.add_argument("--dry-run", action="store_true", help="показать результат без записи CSV")
+    # Старый флаг оставлен для совместимости с прежними командами.
+    parser.add_argument("--no-git", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if not RICH:
@@ -404,7 +378,7 @@ def main() -> int:
         out(Panel(f"[bold]Парсинг цен[/bold] · {date.today().isoformat()}", border_style="cyan"))
 
     history = read_history()
-    base = history[0] if history else None
+    base = find_base_row(history, names, str(cfg.get("Магазин", "")))
 
     session = requests.Session()
     results: list[dict] = []
@@ -413,42 +387,62 @@ def main() -> int:
         name = str(item["Группа"])
         target = str(item.get("Мера_измерения", "кг")).lower()
         url = str(item["Ссылка"])
-        record = {
-            "category": str(item.get("Категория", "")),
-            "name": name,
-            "url": url,
-            "price": None,
-            "package": None,
-            "cost": None,
-        }
+        record = {"category": str(item.get("Категория", "")), "name": name,
+                  "url": url, "price": None, "package": None, "cost": None}
         try:
             html = fetch_html(session, url, cfg)
             soup = BeautifulSoup(html, "html.parser")
             price, title = parse_price(soup)
-            if price is None:
-                raise ValueError("цена не найдена на странице")
+            if price is None or price <= 0:
+                raise ValueError("цена не найдена или некорректна")
             package = extract_package(soup, title or name)
             cost, cross = price_per_unit(price, package, target)
+            if cost <= 0:
+                raise ValueError("рассчитанная цена должна быть положительной")
             record.update(price=price, package=package, cost=cost)
             current[name] = cost
             if cross:
                 out(f"[dim]{name}: упаковка в другой мере, 1 кг ≈ 1 л.[/dim]")
-        except Exception as exc:  # noqa: BLE001 - сеть/разметка/разбор
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else "?"
+            if status in (401, 403):
+                reason = f"HTTP {status}: источник отклонил запрос (доступ запрещён/требуется авторизация)"
+            elif status == 429:
+                reason = "HTTP 429: источник ограничил частоту запросов"
+            else:
+                reason = f"HTTP {status}: ошибка источника"
+            out(f"[red]{name}: {reason} — {url}[/red]")
+        except requests.RequestException as exc:
+            out(f"[red]{name}: сетевая ошибка — {exc}[/red]")
+        except Exception as exc:  # noqa: BLE001 - отдельный товар не должен ронять весь отчёт
             out(f"[red]{name}: не удалось получить цену — {exc}[/red]")
         results.append(record)
 
+    missing = [r["name"] for r in results if r["cost"] is None]
     total = sum(r["cost"] for r in results if r["cost"] is not None)
     inflation = compute_inflation(base, current, names)
     show_report(results, total, inflation, cfg)
 
-    missing = [r["name"] for r in results if r["cost"] is None]
     if missing:
         out(f"[yellow]Без цены: {', '.join(missing)}[/yellow]")
+        if not args.allow_partial:
+            out("[bold red]CSV не изменён: корзина собрана не полностью. Исправьте источник и повторите запуск.[/bold red]")
+            return 2
 
-    row: dict[str, str] = {DATE_COL: date.today().strftime("%d.%m.%Y")}
+    if args.dry_run:
+        out("[dim]--dry-run: CSV не изменён.[/dim]")
+        return 0
+
+    today = date.today()
+    today_text = today.strftime("%d.%m.%Y")
+    if any(str(row.get(DATE_COL, "")).strip() == today_text for row in history):
+        out(f"[yellow]Наблюдение за {today_text} уже существует. Повторная запись пропущена.[/yellow]")
+        return 0
+
+    row: dict[str, str] = {DATE_COL: today_text}
     for item in cfg["ITEMS"]:
         name = str(item["Группа"])
-        cost = next((r["cost"] for r in results if r["name"] == name), None)
+        cost = current.get(name)
         row[price_col(name)] = "" if cost is None else f"{cost:.2f}"
         row[source_col(name)] = str(item["Ссылка"])
     row[INFLATION_COL] = "" if inflation is None else f"{inflation:.2f}"
@@ -459,14 +453,9 @@ def main() -> int:
         out(f"[red]Не удалось записать {CSV_NAME}:[/red] {exc}")
         return 1
 
-    out(f"[green]Записано в {CSV_NAME}[/green]")
-
-    if args.no_git:
-        out("[dim]--no-git: пропускаю коммит и push.[/dim]")
-        return 0
-
-    out()
-    return 0 if git_sync() else 2
+    out(f"[green]Записано в {CSV_NAME}. Новых цен: {len(current)} из {len(names)}.[/green]")
+    out("[dim]Git push не выполняется из Python. Изменения публикует GitHub Actions.[/dim]")
+    return 0
 
 
 if __name__ == "__main__":
