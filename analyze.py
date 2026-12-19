@@ -1,40 +1,88 @@
-"""Командный пример аналитики для экзамена и проверки CSV."""
-from pathlib import Path
+"""Индексы цен фиксированной корзины. История открывается только на чтение."""
+import argparse
 import pandas as pd
-import yaml
-
-from analytics.inflation import wide_to_long, add_price_changes, weekly_inflation, laspeyres_index, compare_categories
-from filters.filters import filter_by_group, filter_by_category, filter_by_period
-
-ROOT = Path(__file__).resolve().parent
+from magnit import ROOT, HISTORY, catalog, version
+from filters.filters import filter_by_group, filter_by_period, remove_duplicates
 
 
-def main() -> None:
-    with (ROOT / "config.yaml").open(encoding="utf-8") as file:
-        config = yaml.safe_load(file)
-    wide = pd.read_csv(ROOT / "food_inflation.csv", sep=";", encoding="utf-8-sig")
-    long = wide_to_long(wide, config)
-    # Исторические строки сторонних источников сохраняются в CSV, но для
-    # динамики ВкусВилл сравниваем только одинаковый источник наблюдений.
-    store_domain = str(config.get("Магазин", "vkusvill.ru"))
-    long = long[long["Источник"].astype(str).str.contains(store_domain, case=False, na=False)]
-    long = long.dropna(subset=["Цена"])
-
-    output = ROOT / "reports"
-    output.mkdir(exist_ok=True)
-    add_price_changes(long).to_csv(output / "price_changes.csv", index=False, encoding="utf-8-sig")
-    weekly_inflation(long).to_csv(output / "weekly_inflation.csv", index=False, encoding="utf-8-sig")
-    laspeyres_index(long).to_csv(output / "basket_index.csv", index=False, encoding="utf-8-sig")
-    compare_categories(long).to_csv(output / "category_comparison.csv", index=False, encoding="utf-8-sig")
-
-    print(f"Загружено наблюдений: {len(long)}")
-    print("\nНедельная динамика:")
-    print(weekly_inflation(long).to_string(index=False))
-    print("\nПример фильтра по группе (молоко):")
-    example = filter_by_group(long, "Молочные продукты")
-    print(example[["Дата", "Группа", "Категория", "Цена"]].to_string(index=False))
-    print(f"\nОтчёты сохранены в: {output}")
+def clean(raw, settings, items):
+    df = remove_duplicates(raw)
+    df['Дата'] = pd.to_datetime(df['Дата'], format='%Y-%m-%d', errors='raise')
+    for field in ['Цена', 'Количество', 'Цена упаковки', 'Фасовка']:
+        df[field] = pd.to_numeric(df[field], errors='raise')
+        if not df[field].between(0, 1e9, inclusive='neither').all():
+            raise ValueError(f'Некорректное поле {field}')
+    if (df.isna().any().any() or df.duplicated(['Дата','Группа']).any()
+            or not df['Магазин'].astype(str).eq(settings['shop_code']).all()
+            or not df['Корзина'].eq(version(items)).all()):
+        raise ValueError('Пропуски, конфликтующие дубликаты или другая корзина')
+    for day, obs in df.groupby('Дата'):
+        if set(obs['Группа']) != set(items):
+            raise ValueError(f'Неполное наблюдение {day}')
+    for row in df.to_dict('records'):
+        item = items[row['Группа']]
+        if (row['Источник'] != item['url'] or row['Количество'] != item['qty']
+                or row['Фасовка'] != item['amount'] or row['Категория'] != item['category']
+                or row['Мера_измерения'] != item['unit'] or row['Товар'] != item['name']
+                or abs(row['Цена упаковки']/item['amount'] - row['Цена']) > 1e-6):
+            raise ValueError(f"Расхождение с TOML: {row['Группа']}")
+    df['Стоимость'] = df['Цена'] * df['Количество']
+    return df.sort_values(['Группа', 'Дата']).reset_index(drop=True)
 
 
-if __name__ == "__main__":
+def dynamics(df, by):
+    keys = [by] if by else []
+    result = df.groupby(keys + ['Дата'], as_index=False)['Стоимость'].sum()
+    series = result.groupby(by)['Стоимость'] if by else result['Стоимость']
+    base = series.transform('first') if by else result['Стоимость'].iloc[0]
+    result['Индекс, база 100'] = 100 * result['Стоимость'] / base
+    prior = result[keys + ['Дата','Стоимость']].copy()
+    prior['Дата'] += pd.Timedelta(days=7)
+    result = result.merge(prior.rename(columns={'Стоимость':'Неделю назад'}),
+                          how='left', on=keys + ['Дата'])
+    result['Изменение, %'] = (result['Стоимость']/result['Неделю назад'] - 1)*100
+    return result.round({k: 4 for k in result.select_dtypes('number')})
+
+
+def reports(df, settings):
+    if df.empty:
+        raise ValueError('Пустой период')
+    group = dynamics(df, 'Группа')
+    categories = dynamics(df, 'Категория').sort_values(
+        ['Дата','Изменение, %'], ascending=[True,False])
+    weekly = dynamics(df, None)
+    target = settings['mrot_rub'] * settings['basket_share']
+    weekly['Отклонение от цели, %'] = ((weekly['Стоимость']/target - 1)*100).round(3)
+    weekly['В допуске'] = (weekly['Стоимость']-target).abs() <= settings['tolerance']*target
+    changes = df.merge(group[['Дата','Группа','Изменение, %']], on=['Дата','Группа'])
+    wide = df.pivot(index='Дата', columns='Группа', values='Цена').reset_index()
+    return {'weekly_inflation':weekly, 'group_inflation':group,
+            'category_comparison':categories, 'price_changes':changes,
+            'basket_index':weekly[['Дата','Индекс, база 100']], 'prices_wide':wide}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--start', type=pd.Timestamp)
+    parser.add_argument('--end', type=pd.Timestamp)
+    parser.add_argument('--group', nargs='+')
+    args = parser.parse_args()
+    settings, items = catalog()
+    df = clean(pd.read_csv(HISTORY, sep=';', encoding='utf-8-sig'), settings, items)
+    result = reports(df, settings)
+    folder = ROOT / 'reports'
+    folder.mkdir(exist_ok=True)
+    for name, table in result.items():
+        table.to_csv(folder / (name+'.csv'), sep=';', index=False, encoding='utf-8-sig')
+    print(result['weekly_inflation'].to_string(index=False))
+    if args.start or args.end or args.group:
+        view = filter_by_period(result['price_changes'], args.start or df['Дата'].min(),
+                                args.end or df['Дата'].max())
+        if args.group:
+            view = filter_by_group(view, args.group)
+        print(view[['Дата','Группа','Товар','Цена','Изменение, %']].to_string(index=False))
+        view.to_csv(folder/'filtered.csv', sep=';', index=False, encoding='utf-8-sig')
+
+
+if __name__ == '__main__':
     main()

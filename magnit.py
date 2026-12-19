@@ -1,0 +1,150 @@
+"""Сбор цен одного магазина. Python 3.11+."""
+import argparse
+import csv
+import hashlib
+import json
+
+import sys
+import time
+import tomllib
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+
+import requests
+from bs4 import BeautifulSoup
+
+ROOT = Path(__file__).resolve().parent
+HISTORY = ROOT / 'magnit_prices.csv'
+FIELDS = ['Дата', 'Магазин', 'Корзина', 'Категория', 'Группа', 'Товар',
+          'Источник', 'Фасовка', 'Мера_измерения', 'Количество', 'Цена упаковки', 'Цена']
+
+
+def catalog(path=ROOT / 'products.toml'):
+    cfg = tomllib.loads(path.read_text(encoding='utf-8'))
+    settings = cfg.pop('settings')
+    items = {}
+    seen = set()
+    for category, groups in cfg.items():
+        for group, product in groups.items():
+            url = urlparse(product['url'])
+            sku = url.path.split('/')[-1].split('-')[0]
+            if (url.scheme != 'https' or url.netloc != 'magnit.ru'
+                    or not url.path.startswith('/product/') or not sku.isdigit()
+                    or parse_qs(url.query).get('shopCode') != [settings['shop_code']]
+                    or group in items or sku in seen or product['unit'] not in ('кг', 'л')
+                    or not 0 < product['qty'] < 1000 or not 0 < product['amount'] < 1000):
+                raise ValueError(f'Некорректная позиция {group}')
+            seen.add(sku)
+            items[group] = dict(product, category=category, sku=sku)
+    if not items:
+        raise ValueError('Нет товаров')
+    return settings, items
+
+
+def version(items):
+    return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def price(html, item, shop):
+    soup = BeautifulSoup(html, "html.parser")
+    schema = soup.select_one('script#product-scheme')
+    nuxt = soup.select_one('script#__NUXT_DATA__')
+    if not schema or not nuxt:
+        raise ValueError('Нет структурированных данных карточки')
+    product = json.loads(schema.string)
+    data = json.loads(nuxt.string)
+    record = next((r for r in data if isinstance(r, dict)
+                   and {'id', 'storeCode', 'weighted', 'price'} <= r.keys()
+                   and str(data[r['id']]) == item['sku']), None)
+    if not record or str(data[record['storeCode']]) != shop:
+        raise ValueError('Не совпадает товар или магазин')
+    if data[data[record['weighted']]['isWeighted']] is not False:
+        raise ValueError('Ожидался фасованный товар')
+    name = ' '.join(product['name'].split())
+    if (name != item['name'] or not urlparse(product['url']).path.startswith('/product/' + item['sku'] + '-')):
+        raise ValueError(f'Изменились артикул, название или фасовка: {name}')
+    offer = product['offers']
+    if offer['priceCurrency'] != 'RUB' or not offer['availability'].endswith('/InStock'):
+        raise ValueError('Товар недоступен или другая валюта')
+    value = float(offer['price'])
+    if not 0 < value < 1000000 or abs(value * 100 - data[record['price']]) > .001:
+        raise ValueError('Цена не прошла сверку с ценой магазина')
+    return value
+
+
+def collect(settings, items, day, fetch):
+    rows = []
+    for group, item in items.items():
+        try:
+            cost = price(fetch(item['url']), item, settings['shop_code'])
+        except Exception as exc:
+            raise ValueError(f"{group} {item['url']} — {exc}") from exc
+        unit = round(cost / item['amount'], 6)
+        print(f"{group}: {unit:.2f} руб./{item['unit']}")
+        rows.append(dict(zip(FIELDS, [day, settings['shop_code'], version(items),
+                    item['category'], group, item['name'], item['url'], item['amount'],
+                    item['unit'], item['qty'], f'{cost:.2f}', f'{unit:.6f}'], strict=True)))
+    return rows
+
+
+def budget(rows, settings):
+    total = round(sum(float(r['Цена']) * float(r['Количество']) for r in rows), 2)
+    target = settings['mrot_rub'] * settings['basket_share']
+    return total, target, abs(total - target) <= target * settings['tolerance']
+
+
+def save(rows, settings, items, path=HISTORY):
+    if (len(rows) != len(items) or {r['Группа'] for r in rows} != set(items)
+            or len({r['Дата'] for r in rows}) != 1):
+        raise ValueError('Неполная корзина')
+    old = path.read_bytes() if path.exists() else b''
+    if old:
+        reader = csv.DictReader(old.decode('utf-8-sig').splitlines(), delimiter=';')
+        if reader.fieldnames != FIELDS:
+            raise ValueError('Неверные заголовки')
+        history = list(reader)
+        if any(r['Корзина'] != version(items) for r in history):
+            raise ValueError('Состав изменился. Начните отдельную историю.')
+        if any(r['Дата'] == rows[0]['Дата'] for r in history):
+            print('Сегодняшнее наблюдение уже есть')
+            return False
+    if not budget(rows, settings)[2]:
+        if not old:
+            raise ValueError('Базовая корзина вне допуска. Проверьте qty.')
+        print('Внимание: стоимость вышла за допуск, базовые количества сохранены')
+    with path.open('a', encoding='utf-8' if old else 'utf-8-sig', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=FIELDS, delimiter=';', lineterminator='\n')
+        if not old:
+            writer.writeheader()
+        writer.writerows(rows)
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dry-run', action='store_true')
+    args = parser.parse_args()
+    settings, items = catalog()
+    day = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+    with requests.Session() as session:
+        def fetch(url):
+            time.sleep(1)
+            response = session.get(url, timeout=(10, 35), allow_redirects=False)
+            if response.status_code != 200:
+                raise ValueError(f'HTTP {response.status_code}')
+            return response.content.decode('utf-8')
+        try:
+            rows = collect(settings, items, day, fetch)
+            total, target, ok = budget(rows, settings)
+            print(f'Корзина {total:.2f} руб. Цель {target:.2f} руб. В допуске: {ok}')
+            if not args.dry_run:
+                save(rows, settings, items)
+        except (ValueError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 2
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

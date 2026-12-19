@@ -59,12 +59,14 @@ def filter_by_period(data: pd.DataFrame, start: date | datetime | str,
                      end: date | datetime | str) -> pd.DataFrame:
     """Отбирает наблюдения за период включительно, включая обе граничные даты."""
     _require(data, DATE)
-    start_date = pd.to_datetime(start, dayfirst=True)
-    end_date = pd.to_datetime(end, dayfirst=True)
+    start_date = pd.Timestamp(start) if isinstance(start, str) and start[4:5] == "-" else pd.to_datetime(start, dayfirst=True)
+    end_date = pd.Timestamp(end) if isinstance(end, str) and end[4:5] == "-" else pd.to_datetime(end, dayfirst=True)
     if start_date > end_date:
         raise ValueError("start не может быть позже end")
     result = _copy(data)
-    dates = pd.to_datetime(result[DATE], dayfirst=True, errors="coerce")
+    dates = pd.to_datetime(result[DATE], format="mixed", dayfirst=True, errors="coerce")
+    iso = result[DATE].astype(str).str.match(r"^\d{4}-\d{2}-\d{2}")
+    dates.loc[iso] = pd.to_datetime(result.loc[iso, DATE], errors="coerce")
     return result[dates.between(start_date, end_date, inclusive="both")].copy()
 
 

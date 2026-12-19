@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Сбор цен ВкусВилл в append-only CSV.
+"""Сбор Магнита по умолчанию. Старый сбор только с явным --config.
 
 Публикацией изменений в GitHub занимается GitHub Actions, а не этот скрипт.
 Неполный сбор не записывается: это защищает историю от ложных нулевых/пустых недель.
@@ -35,7 +35,7 @@ except ImportError:  # pragma: no cover - fallback path
     RICH = False
 
 BASE_DIR = Path(__file__).resolve().parent
-CONFIG_NAME = "config.yaml"
+CONFIG_NAME = "archive_vkusvill.yaml"
 CSV_NAME = "food_inflation.csv"
 CSV_SEP = ";"
 DATE_COL = "Дата"
@@ -355,9 +355,12 @@ def show_report(results: list[dict], total: float, inflation: float | None, cfg:
 
 
 def main() -> int:
+    if "--config" not in sys.argv and not any(a.startswith("--config=") for a in sys.argv):
+        from magnit import main as run_magnit
+        return run_magnit()
     configure_stdio()
     parser = argparse.ArgumentParser(description="Парсер цен ВкусВилл для анализа инфляции")
-    parser.add_argument("--config", default=CONFIG_NAME, help="путь к config.yaml")
+    parser.add_argument("--config", default=CONFIG_NAME, help="путь к archive_vkusvill.yaml")
     parser.add_argument("--allow-partial", action="store_true",
                         help="разрешить запись неполной корзины (не рекомендуется)")
     parser.add_argument("--dry-run", action="store_true", help="показать результат без записи CSV")

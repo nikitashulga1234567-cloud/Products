@@ -1,115 +1,38 @@
-# Шпаргалка к экзамену: фильтрация данных
+# Защита проекта. Фильтры и отчёты
 
-## 1. Как устроены данные
+Запускайте Python из корня проекта. Для показа без интернета достаточно сохранённых цен и установленных зависимостей.
 
-Исходный `food_inflation.csv` хранится в широком формате: одна строка — дата, отдельный столбец цены для каждого товара. Перед применением учебных фильтров вызови `wide_to_long(data, config)`. В длинном формате одна строка — один товар в одну дату.
-
-Основные столбцы: `Дата`, `Группа`, `Категория`, `Цена`, `Источник`. После `add_price_changes()` появляется `Изменение, %`.
-
-```python
+~~~python
+from analyze import clean, reports
+from magnit import HISTORY, catalog
+from filters.filters import (filter_by_group, filter_by_period, filter_by_category,
+    filter_by_price_range, filter_by_source, filter_by_product, filter_by_missing_data,
+    filter_by_price_increase, filter_by_price_decrease, filter_by_price_change,
+    filter_by_price_change_direction, remove_duplicates)
 import pandas as pd
-import yaml
-from analytics.inflation import wide_to_long, add_price_changes
 
-with open("config.yaml", encoding="utf-8") as f:
-    config = yaml.safe_load(f)
-wide = pd.read_csv("food_inflation.csv", sep=";", encoding="utf-8-sig")
-data = wide_to_long(wide, config)
-data = add_price_changes(data)
-```
+settings, items = catalog()
+raw = pd.read_csv(HISTORY, sep=";", encoding="utf-8-sig")
+df = clean(raw, settings, items)
+out = reports(df, settings)
+prices = out["price_changes"]
+print(filter_by_group(df, ["milk", "rice"])[["Товар", "Цена"]])
+print(filter_by_period(df, "2026-12-01", "2026-12-31").shape)
+print(filter_by_category(df, "dairy")["Стоимость"].sum())
+print(filter_by_price_range(df, 50, 150)["Товар"])
+print(filter_by_product(df, "coffee"))
+print(filter_by_source(df, items["milk"]["url"]))
+print(filter_by_missing_data(df, ["Цена"]))
+print(filter_by_price_increase(prices, 2))
+print(filter_by_price_decrease(prices, -2))
+print(filter_by_price_change(prices, 5))
+print(filter_by_price_change_direction(prices, "рост"))
+print(out["category_comparison"].dropna(subset=["Изменение, %"]))
+~~~
 
-## 2. Десять основных функций
-
-| Функция | Аргументы | Назначение |
-|---|---|---|
-| `filter_by_group(data, groups)` | категория или товарная группа | Выбрать строки по «Категория» или «Группа» |
-| `filter_by_category(data, categories)` | категория/список | Выбрать категорию |
-| `filter_by_period(data, start, end)` | начальная и конечная даты | Выбрать период включительно |
-| `filter_by_price_range(data, min_price, max_price)` | минимум, максимум | Выбрать диапазон цен |
-| `filter_by_source(data, sources)` | источник/список | Выбрать источник наблюдения |
-| `filter_by_price_increase(data, min_change=0)` | минимальный рост, % | Найти подорожавшие товары |
-| `filter_by_price_decrease(data, max_change=0)` | отрицательный порог, % | Найти подешевевшие товары |
-| `filter_by_missing_data(data, columns=None)` | список столбцов или `None` | Найти строки с пропусками |
-| `filter_by_price_change(data, min_abs_change)` | абсолютный порог, % | Найти существенные изменения вверх или вниз |
-| `remove_duplicates(data, subset=None)` | столбцы для проверки | Удалить повторяющиеся строки |
-
-Дополнительно есть `filter_by_product()` и `filter_by_price_change_direction()`.
-
-## 3. Примеры вызова
-
-```python
-from filters.filters import *
-
-# Только бакалея (по категории)
-bakery = filter_by_group(data, "Бакалея")
-
-# Только молоко и кефир (по товарным позициям)
-milk = filter_by_product(data, ["Молоко (1 л)", "Кефир (1 л)"])
-
-# Наблюдения за декабрь 2026 года
-period = filter_by_period(data, "01.12.2026", "31.12.2026")
-
-# Цены от 50 до 100 рублей
-price_range = filter_by_price_range(data, 50, 100)
-
-# Рост минимум на 3 процента
-increased = filter_by_price_increase(data, 3)
-
-# Падение минимум на 2 процента
-reduced = filter_by_price_decrease(data, -2)
-
-# Строки, в которых нет цены
-missing = filter_by_missing_data(data, ["Цена"])
-
-# Удалить дубли по дате и товару
-unique = remove_duplicates(data, subset=["Дата", "Группа"])
-```
-
-## 4. Как написать фильтр самостоятельно
-
-Шаблон:
-
-```python
-def filter_by_something(data, value):
-    result = data[data["НАЗВАНИЕ_СТОЛБЦА"] == value]
-    return result.copy()
-```
-
-Логика:
-
-1. Получить таблицу `data` и значение критерия `value`.
-2. Сравнить столбец с критерием.
-3. Получить булеву маску (`True` — строка подходит, `False` — нет).
-4. Применить маску к DataFrame.
-5. Вернуть копию результата.
-
-## 5. Типовые вопросы преподавателя
-
-**Что такое фильтрация?** Отбор строк набора данных по заданному условию без изменения исходной таблицы.
-
-**Чем фильтр отличается от удаления?** Фильтр формирует подмножество строк. Удаление изменяет исходную структуру или создаёт очищенную версию без выбранных записей. В проекте функции возвращают новый DataFrame.
-
-**Зачем `copy()`?** Чтобы дальнейшее изменение результата не затрагивало исходный DataFrame и не возникали побочные эффекты.
-
-**Что такое дубликат?** Повторная запись, совпадающая по выбранным ключевым полям. Для наблюдений разумный ключ — дата + товар + источник (в зависимости от постановки задачи).
-
-**Зачем приводить типы?** Строки с датами и ценами нельзя надёжно сравнивать как числа/даты, пока они не преобразованы в соответствующие типы.
-
-**Почему `NaN` — не ноль?** `NaN` означает отсутствие значения. Ноль рублей — конкретное числовое значение и имеет другой смысл.
-
-**Что делает `between()`?** Проверяет, попадает ли значение в заданный интервал. В `filter_by_period` границы периода включаются.
-
-**Что такое булева маска?** Серия значений `True`/`False`, по которой pandas выбирает строки.
-
-## 6. Практические задания для тренировки
-
-1. Вывести все товары категории «Молочные продукты».
-2. Найти цены от 100 до 300 рублей.
-3. Вывести наблюдения за последние две даты в таблице.
-4. Найти товары, подорожавшие более чем на 5%.
-5. Найти товары, подешевевшие на 3% и более.
-6. Найти все строки без цены.
-7. Удалить дубли по полям `Дата` и `Группа`.
-8. Сравнить среднее изменение цен по категориям.
-
-Ответы можно сверить с функциями в `filters/filters.py` и `analytics/inflation.py`.
+- Категория dairy объединяет молоко, кефир, творог и масло. Группа milk соответствует одному артикулу. Старый filter_by_group принимает также имя категории для совместимости.
+- Все 11 фильтров возвращают отдельную таблицу. remove_duplicates устраняет полные повторы. clean проверяет типы, полноту корзины и конфликты по паре дата–группа. Конфликтующие строки требуют проверки.
+- Пример расчёта для молока. 94,99 ₽ за 930 мл дают 94,99 / 0,93 = 102,139785 ₽/л. Пять бутылок дают 4,65 л и стоят 474,95 ₽.
+- Цена за единицу и стоимость позиции различаются. Для группы сравниваем стоимость фиксированного количества одного товара. Для категории суммируем стоимости всех её позиций. Недельная динамика равна (сумма сегодня / сумма ровно 7 дней назад − 1) × 100 %.
+- Сравнение категорий сортируется внутри даты по убыванию темпа. Например, рост на 10 % у молочной продукции и снижение на 20 % у рыбы различаются на 30 процентных пунктов. Это тестовый пример из test_changes, не данные магазина.
+- Если нет пары наблюдений, поле изменения пустое. В первом срезе индекс равен 100. На экзамене можно показать расчёт командой python -m pytest -v tests/test_magnit.py -k test_changes.

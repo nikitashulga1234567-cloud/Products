@@ -1,0 +1,198 @@
+# Категория.группа. amount — фасовка, qty — масса или объём в корзине.
+[settings]
+store = "Магнит"
+shop_code = "992301"
+address = "Краснодар, ул. им. Дзержинского, 42"
+start_url = "https://magnit.ru/"
+mrot_rub = 27093
+basket_share = 0.25
+tolerance = 0.05
+
+[dairy.milk]
+name = "Молоко Простоквашино пастеризованное 2.5% 930мл"
+url = "https://magnit.ru/product/1899800733-moloko_prostokvashino_pasterizovannoe_2_5_930ml?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 4.65
+amount = 0.93
+unit = "л"
+
+[dairy.kefir]
+name = "Кефир Кубанский молочник 2.5% 720г"
+url = "https://magnit.ru/product/1000172830-kefir_kubanskiy_molochnik_2_5_720g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 2.16
+amount = 0.72
+unit = "кг"
+
+[dairy.curd]
+name = "Творог Магнит обезжиренный 180г"
+url = "https://magnit.ru/product/1000476319-magnit_tvorog_obezzhirennyy_180g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.72
+amount = 0.18
+unit = "кг"
+
+[dairy.butter]
+name = "Масло сливочное Магнит Традиционное 82.5% 180г"
+url = "https://magnit.ru/product/1855599922-magnit_maslo_traditsionnoe_v_s_82_5_gost_180g_12?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.36
+amount = 0.18
+unit = "кг"
+
+[staples.rice]
+name = "Рис Круглый Фасованный 800г"
+url = "https://magnit.ru/product/3152910003-ris-kruglyy-fasovannyy-800g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 2.4
+amount = 0.8
+unit = "кг"
+
+[staples.pasta]
+name = "Макароны Спагетти Магнит 500г в ассортименте"
+url = "https://magnit.ru/product/1000166929-makarony_magnit_spagetti_500g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 2.0
+amount = 0.5
+unit = "кг"
+
+[staples.flour]
+name = "Мука Бело-нежная пшеничная 2кг"
+url = "https://magnit.ru/product/1098340001-belo_nezhnaya_muka_pshenichnaya_sort_vysshiy_2kg_kkh_starooskyu_6?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 2.0
+amount = 2
+unit = "кг"
+
+[staples.sugar]
+name = "Сахар прессованный белый кусковой 1кг"
+url = "https://magnit.ru/product/1000151913-sakhar_pressovannyy_belyy_bystrorastvorimyy_1kg_k_u_9?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 1.0
+amount = 1
+unit = "кг"
+
+[staples.salt]
+name = "Соль пищевая Экстра 1кг"
+url = "https://magnit.ru/product/3367460006-sol_ekstra_pishchevaya_1kg?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 1.0
+amount = 1
+unit = "кг"
+
+[staples.oil]
+name = "Масло подсолнечное 900мл"
+url = "https://magnit.ru/product/1000029331-maslo_podsolnechnoe_rafinirovannoe_dezodorirovannoe_900ml?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 1.8
+amount = 0.9
+unit = "л"
+
+[staples.lentils]
+name = "Чечевица зелёная целая Premiere of Taste 400г"
+url = "https://magnit.ru/product/1000108780-chechevitsa_zelenaya_tselaya_td_kholding_400g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.8
+amount = 0.4
+unit = "кг"
+
+[drinks.tea]
+name = "Чай черный Азерчай Букет 100г"
+url = "https://magnit.ru/product/1000254962-chay_chernyy_azerchay_buket_100g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.1
+amount = 0.1
+unit = "кг"
+
+[drinks.coffee]
+name = "Кофе молотый натуральный жареный Черная Карта 250г"
+url = "https://magnit.ru/product/1000116506-kofe_chernaya_karta_molotyy_250g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.25
+amount = 0.25
+unit = "кг"
+
+[drinks.cocoa]
+name = "Какао-порошок Золотой ярлык 100г"
+url = "https://magnit.ru/product/1000125976-kakao_naturalnyy_zolotoy_yarlyk_100g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.1
+amount = 0.1
+unit = "кг"
+
+[drinks.chocolate]
+name = "Горячий шоколад Магнит 300г"
+url = "https://magnit.ru/product/1000496304-magnit_goryachiy_shokolad_300g_k_u?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.3
+amount = 0.3
+unit = "кг"
+
+[drinks.juice]
+name = "Сок Добрый Яблоко 1л"
+url = "https://magnit.ru/product/2400017290-sok_dobryy_yablochnyy_osvetlennyy_1l?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 2.0
+amount = 1
+unit = "л"
+
+[drinks.water]
+name = "Вода Только вода питьевая артезианская негазированная 500мл"
+url = "https://magnit.ru/product/1000215134-tolko_pitevaya_voda_arteziansk_negaz_0_5l_pl_but_ekolab_12?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 2.0
+amount = 0.5
+unit = "л"
+
+[snacks.cookies]
+name = "Сэндвич-печенье Фирменное 500г"
+url = "https://magnit.ru/product/1000452426-firmennoe_pechene_s_sufle_500g_k_u?shopCode=992301&shopType=dostavka"
+qty = 0.5
+amount = 0.5
+unit = "кг"
+
+[snacks.honey]
+name = "Мед натуральный цветочный горный 250г"
+url = "https://magnit.ru/product/8000041353-gpk_med_natur_tsvetochnyy_gornyy_250g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.25
+amount = 0.25
+unit = "кг"
+
+[snacks.peanuts]
+name = "Арахис Восточный Гость жареный соленый 150г"
+url = "https://magnit.ru/product/1000300791-arakhis_vostochnyy_gost_zharenyy_solenyy_150g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.15
+amount = 0.15
+unit = "кг"
+
+[meat.beef]
+name = "Фарш М Свежесть говяжий 400г"
+url = "https://magnit.ru/product/1000289907-farsh_eatmeat_govyazhiy_400g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 1.6
+amount = 0.4
+unit = "кг"
+
+[fish.pollock]
+name = "Минтай Магнит/Северная гавань филе 600г"
+url = "https://magnit.ru/product/1000239562-mintay_file_b_kozh_s_m_600g_poli_up_6?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 1.2
+amount = 0.6
+unit = "кг"
+
+[canned.peas]
+name = "Горошек 6 соток зеленый 400г"
+url = "https://magnit.ru/product/1000157762-goroshek_zelenyy_6_sotok_400g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.8
+amount = 0.4
+unit = "кг"
+
+[canned.beans]
+name = "Фасоль Магнит красная натуральная 400г"
+url = "https://magnit.ru/product/1000189503-fasol_krasnaya_semeynye_sekrety_400g?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.8
+amount = 0.4
+unit = "кг"
+
+[sauces.paste]
+name = "Томатная паста Магнит 70г"
+url = "https://magnit.ru/product/1000316545-magnit_tomatnaya_pasta_70g_sashet_35?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.21
+amount = 0.07
+unit = "кг"
+
+[sauces.ketchup]
+name = "Кетчуп Томатный Heinz 320г"
+url = "https://magnit.ru/product/1000395829-heinz_ketchup_tomatnyy_320g_d_p?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 0.32
+amount = 0.32
+unit = "кг"
+
+[vegetables.carrot]
+name = "Морковь 600г"
+url = "https://magnit.ru/product/1155435501-morkov_podlozhka_0_6_kg_tsena_za_sht_10?catalogType=3&shopCode=992301&shopType=dostavka"
+qty = 1.2
+amount = 0.6
+unit = "кг"
