@@ -2,8 +2,8 @@ name: Weekly product price update
 
 on:
   schedule:
-    # Каждый понедельник в 09:00 по Москве (06:00 UTC).
-    - cron: "0 6 * * 1"
+    # Каждую пятницу в 09:17 по Москве (06:17 UTC).
+    - cron: "17 6 * * 5"
   workflow_dispatch:
 
 permissions:
