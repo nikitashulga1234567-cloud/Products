@@ -128,3 +128,41 @@ def test_juice_reject_other_sku():
 
 def test_basket_version_stays_frozen():
     assert m.version(items) == '28a6eaa3bd78ff6e'
+
+
+def test_collect_keeps_valid_products_when_one_missing():
+    subset = {'milk': items['milk'], 'juice': items['juice']}
+    def fetch(url):
+        if url == items['milk']['url']:
+            return card()
+        raise ValueError('Out of stock')
+    errors = []
+    rows = m.collect(settings, subset, '2026-12-25', fetch, errors=errors)
+    assert len(rows) == 1 and rows[0]['Группа'] == 'milk'
+    assert len(errors) == 1 and 'juice' in errors[0]
+
+
+def test_partial_append_only(tmp_path):
+    with m.HISTORY.open(encoding='utf-8-sig') as f:
+        rows = list(csv.DictReader(f,delimiter=';'))[:27]
+    p = tmp_path/'partial.csv'
+    r = [dict(row,Дата='2026-12-25') for row in rows]
+    assert m.save_partial(r[:25], p)
+    first = p.read_bytes()
+    assert not m.save_partial(r[:25], p)
+    assert p.read_bytes() == first
+    assert m.save_partial(r[24:26], p)
+    assert p.read_bytes().startswith(first)
+    with p.open(encoding='utf-8-sig') as f:
+        saved = list(csv.DictReader(f,delimiter=';'))
+    assert len(saved) == 26 and len({r['Группа'] for r in saved}) == 26
+
+
+def test_skip_only_complete_day(tmp_path):
+    with m.HISTORY.open(encoding='utf-8-sig') as f:
+        rows = list(csv.DictReader(f,delimiter=';'))[:27]
+    p = tmp_path/'ledger.csv'
+    assert not m.complete_for_day('2026-12-19',settings,items,p)
+    m.save(rows,settings,items,p)
+    assert m.complete_for_day('2026-12-19',settings,items,p)
+    assert not m.complete_for_day('2026-12-25',settings,items,p)
