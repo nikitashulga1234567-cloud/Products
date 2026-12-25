@@ -62,7 +62,10 @@ def price(html, item, shop):
     if data[data[record['weighted']]['isWeighted']] is not False:
         raise ValueError('Ожидался фасованный товар')
     name = ' '.join(product['name'].split())
-    if (name != item['name'] or not urlparse(product['url']).path.startswith('/product/' + item['sku'] + '-')):
+    # Название карточки может менять порядок слов без смены товара.
+    # Принимаем только тот же набор слов (включая фасовку) и тот же SKU.
+    same_name = sorted(name.casefold().split()) == sorted(item['name'].casefold().split())
+    if (not same_name or not urlparse(product['url']).path.startswith('/product/' + item['sku'] + '-')):
         raise ValueError(f'Изменились артикул, название или фасовка: {name}')
     offer = product['offers']
     if offer['priceCurrency'] != 'RUB' or not offer['availability'].endswith('/InStock'):
