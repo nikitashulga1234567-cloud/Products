@@ -4,6 +4,8 @@ on:
   schedule:
     # Каждую пятницу в 09:17 по Москве (06:17 UTC).
     - cron: "17 6 * * 5"
+    # Резервная попытка в пятницу в 15:17 МСК (если полного наблюдения ещё нет).
+    - cron: "17 12 * * 5"
   workflow_dispatch:
 
 permissions:
@@ -37,24 +39,41 @@ jobs:
         run: python -m pytest -q
 
       - name: Collect prices
-        run: python magnit.py
+        id: collect
+        run: |
+          code=0
+          python magnit.py || code=$?
+          if [ "$code" -eq 3 ]; then
+            echo "partial=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Incomplete basket: available prices will be saved separately."
+          elif [ "$code" -ne 0 ]; then
+            exit "$code"
+          fi
 
       - name: Validate history and calculate indices
+        if: steps.collect.outputs.partial != 'true'
         run: python analyze.py
 
       - uses: actions/upload-artifact@v4
+        if: steps.collect.outputs.partial != 'true'
         with:
           name: magnit-reports
           path: reports/*.csv
 
       - name: Commit and push updated CSV
         run: |
-          if git diff --quiet -- magnit_prices.csv; then
+          if git diff --quiet -- magnit_prices.csv magnit_partial_prices.csv; then
             echo "CSV has not changed; nothing to commit."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add magnit_prices.csv
+          git add magnit_prices.csv magnit_partial_prices.csv
           git commit -m "Weekly product price update $(date -u +%Y-%m-%d)"
           git push origin HEAD:main
+
+      - name: Report incomplete collection
+        if: steps.collect.outputs.partial == 'true'
+        run: |
+          echo 'Partial prices are saved; complete-basket index is unavailable.'
+          exit 1
