@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup
 
 ROOT = Path(__file__).resolve().parent
 HISTORY = ROOT / 'magnit_prices.csv'
+PARTIAL_HISTORY = ROOT / 'magnit_partial_prices.csv'
 FIELDS = ['Дата', 'Магазин', 'Корзина', 'Категория', 'Группа', 'Товар',
           'Источник', 'Фасовка', 'Мера_измерения', 'Количество', 'Цена упаковки', 'Цена']
 
@@ -76,13 +77,18 @@ def price(html, item, shop):
     return value
 
 
-def collect(settings, items, day, fetch):
+def collect(settings, items, day, fetch, errors=None):
     rows = []
     for group, item in items.items():
         try:
             cost = price(fetch(item['url']), item, settings['shop_code'])
         except Exception as exc:
-            raise ValueError(f"{group} {item['url']} — {exc}") from exc
+            message = f"{group} {item['url']} — {exc}"
+            if errors is None:
+                raise ValueError(message) from exc
+            errors.append(message)
+            print(message, file=sys.stderr)
+            continue
         unit = round(cost / item['amount'], 6)
         print(f"{group}: {unit:.2f} руб./{item['unit']}")
         rows.append(dict(zip(FIELDS, [day, settings['shop_code'], version(items),
@@ -124,12 +130,49 @@ def save(rows, settings, items, path=HISTORY):
     return True
 
 
+def save_partial(rows, path=PARTIAL_HISTORY):
+    """Keep valid prices separately; never treat an incomplete basket as full."""
+    if not rows:
+        return False
+    old = path.read_bytes() if path.exists() else b''
+    seen = set()
+    if old:
+        reader = csv.DictReader(old.decode('utf-8-sig').splitlines(), delimiter=';')
+        if reader.fieldnames != FIELDS:
+            raise ValueError('Неверные заголовки частичных цен')
+        seen = {(r['Дата'], r['Магазин'], r['Корзина'], r['Группа']) for r in reader}
+    new_rows = [r for r in rows
+                if (r['Дата'], r['Магазин'], r['Корзина'], r['Группа']) not in seen]
+    if not new_rows:
+        return False
+    with path.open('a', encoding='utf-8' if old else 'utf-8-sig', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=FIELDS, delimiter=';', lineterminator='\n')
+        if not old:
+            writer.writeheader()
+        writer.writerows(new_rows)
+    return True
+
+
+def complete_for_day(day, settings, items, path=HISTORY):
+    if not path.exists():
+        return False
+    with path.open(encoding='utf-8-sig', newline='') as f:
+        rows = [r for r in csv.DictReader(f, delimiter=';') if r['Дата'] == day]
+    return (len(rows) == len(items)
+            and {r['Группа'] for r in rows} == set(items)
+            and all(r['Магазин'] == settings['shop_code'] and r['Корзина'] == version(items)
+                    for r in rows))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     settings, items = catalog()
     day = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+    if not args.dry_run and complete_for_day(day, settings, items):
+        print('Сегодняшнее полное наблюдение уже есть')
+        return 0
     with requests.Session() as session:
         def fetch(url):
             time.sleep(1)
@@ -138,7 +181,13 @@ def main():
                 raise ValueError(f'HTTP {response.status_code}')
             return response.content.decode('utf-8')
         try:
-            rows = collect(settings, items, day, fetch)
+            errors = []
+            rows = collect(settings, items, day, fetch, errors=errors)
+            if errors:
+                print(f'Неполная корзина: {len(rows)}/{len(items)}. Индекс не рассчитан.', file=sys.stderr)
+                if not args.dry_run:
+                    save_partial(rows)
+                return 3 if rows else 2
             total, target, ok = budget(rows, settings)
             print(f'Корзина {total:.2f} руб. Цель {target:.2f} руб. В допуске: {ok}')
             if not args.dry_run:
