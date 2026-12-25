@@ -97,3 +97,34 @@ def test_invalid():
 def test_dates():
     d=pd.DataFrame({'Дата':['2026-02-01','2026-01-02']})
     assert filter_by_period(d,'2026-02-01',date(2026,2,1)).index.tolist()==[0]
+
+
+def juice_card(name, url=None, sku=None):
+    item = items['juice']
+    schema = dict(name=name, url=url or item['url'],
+                  offers=dict(price=99.99, priceCurrency='RUB', availability='https://schema.org/InStock'))
+    nuxt = [dict(id=1, storeCode=2, weighted=3, price=4), sku or item['sku'],
+            settings['shop_code'], dict(isWeighted=5), 9999, False]
+    return (f'<script id="product-scheme">{json.dumps(schema)}</script>'
+            f'<script id="__NUXT_DATA__">{json.dumps(nuxt)}</script>')
+
+
+def test_juice_title_reordered():
+    assert m.price(juice_card('Сок Яблоко Добрый 1л'), items['juice'], settings['shop_code']) == 99.99
+
+
+@pytest.mark.parametrize('name', ['Сок Яблоко Добрый 0.95л', 'Сок Апельсин Добрый 1л'])
+def test_juice_reject_changed_volume_or_flavour(name):
+    with pytest.raises(ValueError):
+        m.price(juice_card(name), items['juice'], settings['shop_code'])
+
+
+def test_juice_reject_other_sku():
+    with pytest.raises(ValueError):
+        m.price(juice_card('Сок Яблоко Добрый 1л', sku='1234567890'), items['juice'], settings['shop_code'])
+    with pytest.raises(ValueError):
+        m.price(juice_card('Сок Яблоко Добрый 1л', url='https://magnit.ru/product/1234567890-other'), items['juice'], settings['shop_code'])
+
+
+def test_basket_version_stays_frozen():
+    assert m.version(items) == '28a6eaa3bd78ff6e'
