@@ -173,6 +173,25 @@ def complete_for_day(day, settings, items, path=HISTORY):
                     for r in rows))
 
 
+def fetch_card(session, url):
+    """Retry only temporary transport failures, never an HTTP response."""
+    for attempt, delay in enumerate((1, 3, 8), start=1):
+        time.sleep(delay)
+        try:
+            response = session.get(url, timeout=(10, 35), allow_redirects=False)
+        except (requests.exceptions.SSLError, requests.exceptions.ProxyError):
+            raise
+        except (requests.ConnectionError, requests.Timeout,
+                requests.exceptions.ChunkedEncodingError) as exc:
+            print(f'{url} — попытка {attempt}/3: {exc}', file=sys.stderr)
+            if attempt == 3:
+                raise
+            continue
+        if response.status_code != 200:
+            raise ValueError(f'{url} — HTTP {response.status_code}')
+        return response.content.decode('utf-8')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dry-run', action='store_true')
@@ -181,11 +200,7 @@ def main():
     day = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
     with requests.Session() as session:
         def fetch(url):
-            time.sleep(1)
-            response = session.get(url, timeout=(10, 35), allow_redirects=False)
-            if response.status_code != 200:
-                raise ValueError(f'HTTP {response.status_code}')
-            return response.content.decode('utf-8')
+            return fetch_card(session, url)
         try:
             errors = []
             rows = collect(settings, items, day, fetch, errors=errors)
