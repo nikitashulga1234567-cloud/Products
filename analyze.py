@@ -66,22 +66,37 @@ def main():
     parser.add_argument('--start', type=pd.Timestamp)
     parser.add_argument('--end', type=pd.Timestamp)
     parser.add_argument('--group', nargs='+')
+    parser.add_argument('--exclude', nargs='+', default=[])
+    parser.add_argument('--category', nargs='+')
+    parser.add_argument('--sort', choices=['Цена','Дата','Товар','Группа'], default='Дата')
+    parser.add_argument('--desc',action='store_true')
+    parser.add_argument('--history',action='store_true')
     args = parser.parse_args()
     settings, items = catalog()
-    df = clean(pd.read_csv(HISTORY, sep=';', encoding='utf-8-sig'), settings, items)
+    from database import append, read
+    from dashboard import render
+    append()
+    daily = read()
+    history = read(True)
+    render(history,items)
+    full = daily.groupby('Дата')['Группа'].transform('size') == len(items)
+    df = clean(daily.loc[full], settings, items)
     result = reports(df, settings)
     folder = ROOT / 'reports'
     folder.mkdir(exist_ok=True)
     for name, table in result.items():
         table.to_csv(folder / (name+'.csv'), sep=';', index=False, encoding='utf-8-sig')
     print(result['weekly_inflation'].to_string(index=False))
-    if args.start or args.end or args.group:
-        view = filter_by_period(result['price_changes'], args.start or df['Дата'].min(),
-                                args.end or df['Дата'].max())
-        if args.group:
-            view = filter_by_group(view, args.group)
-        print(view[['Дата','Группа','Товар','Цена','Изменение, %']].to_string(index=False))
-        view.to_csv(folder/'filtered.csv', sep=';', index=False, encoding='utf-8-sig')
+    view = (history if args.history else daily).copy()
+    view['Дата'] = pd.to_datetime(view['Дата'])
+    view = filter_by_period(view,args.start or view['Дата'].min(),args.end or view['Дата'].max())
+    if args.group:
+        view = filter_by_group(view,args.group)
+    if args.category:
+        view = view[view['Категория'].isin(args.category)]
+    view = view[~view['Группа'].isin(args.exclude)].sort_values(args.sort,ascending=not args.desc)
+    view.to_csv(folder/'filtered.csv',sep=';',index=False,encoding='utf-8-sig')
+    print(view[['Дата','Группа','Товар','Цена']].to_string(index=False))
 
 
 if __name__ == '__main__':
