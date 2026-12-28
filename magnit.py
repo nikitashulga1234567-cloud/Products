@@ -47,6 +47,10 @@ def version(items):
     return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()[:16]
 
 
+class OutOfStock(ValueError):
+    pass
+
+
 def price(html, item, shop):
     soup = BeautifulSoup(html, "html.parser")
     schema = soup.select_one('script#product-scheme')
@@ -69,8 +73,13 @@ def price(html, item, shop):
     if (not same_name or not urlparse(product['url']).path.startswith('/product/' + item['sku'] + '-')):
         raise ValueError(f'Изменились артикул, название или фасовка: {name}')
     offer = product['offers']
-    if offer['priceCurrency'] != 'RUB' or not offer['availability'].endswith('/InStock'):
-        raise ValueError('Товар недоступен или другая валюта')
+    if offer['priceCurrency'] != 'RUB':
+        raise ValueError('Валюта отличается от RUB')
+    status = offer['availability'].rsplit('/', 1)[-1]
+    if status in ('OutOfStock', 'SoldOut'):
+        raise OutOfStock(f'Нет в наличии ({status})')
+    if status != 'InStock':
+        raise ValueError(f'Неизвестный статус наличия: {status}')
     value = float(offer['price'])
     if not 0 < value < 1000000 or abs(value * 100 - data[record['price']]) > .001:
         raise ValueError('Цена не прошла сверку с ценой магазина')
@@ -82,7 +91,7 @@ def collect(settings, items, day, fetch, errors=None):
     for group, item in items.items():
         try:
             cost = price(fetch(item['url']), item, settings['shop_code'])
-        except Exception as exc:
+        except OutOfStock as exc:
             message = f"{group} {item['url']} — {exc}"
             if errors is None:
                 raise ValueError(message) from exc
@@ -170,9 +179,6 @@ def main():
     args = parser.parse_args()
     settings, items = catalog()
     day = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
-    if not args.dry_run and complete_for_day(day, settings, items):
-        print('Сегодняшнее полное наблюдение уже есть')
-        return 0
     with requests.Session() as session:
         def fetch(url):
             time.sleep(1)
@@ -183,15 +189,21 @@ def main():
         try:
             errors = []
             rows = collect(settings, items, day, fetch, errors=errors)
-            if errors:
-                print(f'Неполная корзина: {len(rows)}/{len(items)}. Индекс не рассчитан.', file=sys.stderr)
-                if not args.dry_run:
-                    save_partial(rows)
-                return 3 if rows else 2
+            if datetime.now(timezone(timedelta(hours=3))).date().isoformat() != day:
+                raise ValueError('Во время сбора сменилась дата МСК')
+            if not rows:
+                return 2
+            if not args.dry_run:
+                from database import append, read
+                print('Добавлено в SQLite', append(rows))
+                data = read()
+                rows = data[data['Дата'] == day].to_dict('records')
+            missing = set(items) - {r['Группа'] for r in rows}
+            if missing:
+                print('Нет цены за день:', ', '.join(sorted(missing)), file=sys.stderr)
+                return 3
             total, target, ok = budget(rows, settings)
             print(f'Корзина {total:.2f} руб. Цель {target:.2f} руб. В допуске: {ok}')
-            if not args.dry_run:
-                save(rows, settings, items)
         except (ValueError, OSError) as exc:
             print(exc, file=sys.stderr)
             return 2

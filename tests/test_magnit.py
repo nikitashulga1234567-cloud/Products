@@ -135,7 +135,7 @@ def test_collect_keeps_valid_products_when_one_missing():
     def fetch(url):
         if url == items['milk']['url']:
             return card()
-        raise ValueError('Out of stock')
+        raise m.OutOfStock('Out of stock')
     errors = []
     rows = m.collect(settings, subset, '2026-12-25', fetch, errors=errors)
     assert len(rows) == 1 and rows[0]['Группа'] == 'milk'
@@ -166,3 +166,20 @@ def test_skip_only_complete_day(tmp_path):
     m.save(rows,settings,items,p)
     assert m.complete_for_day('2026-12-19',settings,items,p)
     assert not m.complete_for_day('2026-12-25',settings,items,p)
+
+
+@pytest.mark.parametrize('reason', ['HTTP 401','HTTP 403','HTTP 429','HTTP 500'])
+def test_stop_on_http(reason):
+    calls = []
+    def fetch(url):
+        calls.append(url)
+        raise ValueError(reason)
+    with pytest.raises(ValueError, match=reason):
+        m.collect(settings, items, '2026-12-25', fetch, [])
+    assert len(calls) == 1
+
+
+def test_currency_is_fatal():
+    with pytest.raises(ValueError, match='RUB'):
+        m.collect(settings, {'milk':items['milk']}, '2026-12-25',
+                  lambda url: card().replace('RUB','USD'), [])
